@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Barcode inside scan corners -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
+        android:pathData="M32,44 V32 H44 M64,32 H76 V44 M76,64 V76 H64 M44,76 H32 V64" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M40,44h3v20h-3z M46,44h2v20h-2z M51,44h4v20h-4z M58,44h2v20h-2z M63,44h3v20h-3z M68,44h2v20h-2z" />
+</vector>
