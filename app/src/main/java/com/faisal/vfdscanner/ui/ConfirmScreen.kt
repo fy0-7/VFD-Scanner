@@ -50,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.faisal.vfdscanner.data.Device
 import com.faisal.vfdscanner.data.DeviceStore
+import com.faisal.vfdscanner.data.RemoteEntry
+import com.faisal.vfdscanner.data.Settings
 import com.faisal.vfdscanner.data.Verified
 import com.faisal.vfdscanner.scan.LabelParser
 import com.faisal.vfdscanner.scan.SerialCheck
@@ -66,6 +68,7 @@ fun ConfirmScreen(
     capture: Capture,
     batchCode: String,
     store: DeviceStore,
+    settings: Settings,
     existingModels: List<String>,
     onRescan: () -> Unit,
     onSaved: (serial: String, message: String) -> Unit,
@@ -79,6 +82,7 @@ fun ConfirmScreen(
     var checked by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf(false) }
     var duplicate by remember { mutableStateOf<Device?>(null) }
+    var remoteDuplicate by remember { mutableStateOf<RemoteEntry?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
 
     val clean = LabelParser.cleanSerial(serial) ?: ""
@@ -96,6 +100,7 @@ fun ConfirmScreen(
     fun newDevice(id: Long = 0) = Device(
         id = id, serial = clean, model = LabelParser.cleanModel(model) ?: model.trim(), code = code.trim(),
         scannedAt = System.currentTimeMillis(), photo = null, verified = verified,
+        by = settings.name, city = settings.city,
     )
 
     /** Moves the pending photo into the app's photo folder and returns its file name. */
@@ -109,6 +114,8 @@ fun ConfirmScreen(
     fun save() {
         val existing = store.findBySerial(clean)
         if (existing != null) { duplicate = existing; return }
+        val inSheet = store.findRemote(clean)
+        if (inSheet != null) { remoteDuplicate = inSheet; return }
         val d = newDevice().copy(photo = keepPhoto())
         if (store.insert(d)) onSaved(clean, "Saved $clean to sheet ${d.model}")
         else problem = "Couldn't save: this serial number is already in the log."
@@ -225,7 +232,7 @@ fun ConfirmScreen(
             },
             onReplace = {
                 val oldPhoto = old.photo
-                val replaced = newDevice(id = old.id).copy(photo = keepPhoto())
+                val replaced = newDevice(id = old.id).copy(photo = keepPhoto(), remoteSerial = old.remoteSerial)
                 if (store.update(replaced)) {
                     if (oldPhoto != null && oldPhoto != replaced.photo) File(store.photoDir, oldPhoto).delete()
                     duplicate = null
@@ -235,6 +242,55 @@ fun ConfirmScreen(
             onEditNew = { duplicate = null },
             onEditExisting = { duplicate = null; capture.photo.delete(); onOpenExisting(old) },
         )
+    }
+
+    remoteDuplicate?.let { other ->
+        RemoteDuplicateDialog(
+            other = other, newDevice = newDevice(), newPhoto = capture.photo,
+            onKeepExisting = {
+                remoteDuplicate = null; capture.photo.delete()
+                onSaved(clean, "Kept the Sheet entry for $clean")
+            },
+            onReplace = {
+                val d = newDevice().copy(photo = keepPhoto(), force = true)
+                remoteDuplicate = null
+                if (store.insert(d)) onSaved(clean, "Will replace $clean in the Sheet (sheet ${d.model})")
+                else problem = "Couldn't save."
+            },
+            onEditNew = { remoteDuplicate = null },
+        )
+    }
+}
+
+@Composable
+private fun RemoteDuplicateDialog(
+    other: RemoteEntry, newDevice: Device, newPhoto: File,
+    onKeepExisting: () -> Unit, onReplace: () -> Unit, onEditNew: () -> Unit,
+) {
+    Dialog(onDismissRequest = onEditNew) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Color.White) {
+            Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Already in the team Sheet", fontSize = 20.sp, fontWeight = FontWeight.Black)
+                Text(other.serial, fontFamily = FontFamily.Monospace, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("In the Sheet", fontWeight = FontWeight.Bold)
+                        Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFEEEEEE)),
+                            contentAlignment = Alignment.Center) { Text("Photo in Drive", color = Color.Gray, fontSize = 12.sp) }
+                        Text("Model", fontSize = 11.sp, color = Color.Gray); Text(other.model, fontSize = 14.sp)
+                        Text("Scanned by", fontSize = 11.sp, color = Color.Gray); Text(other.by.ifBlank { "—" }, fontSize = 14.sp)
+                        Text("City", fontSize = 11.sp, color = Color.Gray); Text(other.city.ifBlank { "—" }, fontSize = 14.sp)
+                    }
+                    EntryColumn("New scan", newPhoto, newDevice, Modifier.weight(1f),
+                        compareTo = newDevice.copy(model = other.model, code = newDevice.code))
+                }
+                HorizontalDivider()
+                Button(onClick = onKeepExisting, modifier = Modifier.fillMaxWidth()) { Text("Keep the Sheet entry") }
+                Button(onClick = onReplace, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Red)) { Text("Replace it with my scan") }
+                OutlinedButton(onClick = onEditNew, modifier = Modifier.fillMaxWidth()) { Text("Edit my scan") }
+            }
+        }
     }
 }
 
@@ -320,6 +376,7 @@ private fun EntryColumn(title: String, photo: File?, d: Device, modifier: Modifi
         field("Model", d.model, compareTo?.model)
         field("Update code", d.code, compareTo?.code)
         field("Date", formatDate(d.scannedAt), null)
+        field("Scanned by", listOf(d.by, d.city).filter { it.isNotBlank() }.joinToString(", "), null)
         field("Checked by", d.verified.label, null)
     }
 }

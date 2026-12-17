@@ -71,7 +71,7 @@ private const val FRAMES_TO_LOCK = 3
 fun ScanScreen(
     batchCode: String,
     onBatchCode: (String) -> Unit,
-    /** Serial (upper-case) -> model, for every serial already in the log. */
+    /** Serial (upper-case) -> where it is already logged, for this phone and the team Sheet. */
     known: Map<String, String>,
     logCount: Int,
     /** A serial that was just handled; it is not auto-captured again until another label is seen. */
@@ -79,6 +79,7 @@ fun ScanScreen(
     onClearSkip: () -> Unit,
     onCaptured: (Capture) -> Unit,
     onOpenLog: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -202,6 +203,9 @@ fun ScanScreen(
                 Text("Light", color = if (torch) Ink else Color.White, fontSize = 15.sp,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
             }
+            Surface(onClick = onSettings, shape = RoundedCornerShape(50), color = Color.Black.copy(alpha = 0.6f)) {
+                Text("⚙", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp))
+            }
             Surface(onClick = onOpenLog, shape = RoundedCornerShape(50), color = Red) {
                 Text("Log ($logCount)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
@@ -277,7 +281,7 @@ private fun StatusCard(read: LabelRead?, stable: Int, known: Map<String, String>
             Spacer(Modifier.height(6.dp))
             Text(msg, color = color, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             if (existing != null && !read?.serial.equals(skipSerial, true))
-                Text("Already in log (sheet $existing)", color = Color(0xFFFF8A80), fontSize = 14.sp)
+                Text("Already logged: $existing", color = Color(0xFFFF8A80), fontSize = 14.sp)
         }
     }
 }

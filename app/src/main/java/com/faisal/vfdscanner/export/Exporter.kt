@@ -36,7 +36,7 @@ object Exporter {
             .map { (_, list) ->
                 list.first().model to list.sortedBy { it.scannedAt }.map { d ->
                     XRow(d.model, d.serial, d.code, d.verified.label, d.scannedAt,
-                        if (store.photoFile(d) != null) photoPath(d) else null)
+                        if (store.photoFile(d) != null) photoPath(d) else null, by = d.by, city = d.city)
                 }
             }
         return XlsxWriter.build(sheets)

@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.sp
 import com.faisal.vfdscanner.data.Device
 import com.faisal.vfdscanner.data.DeviceStore
 import com.faisal.vfdscanner.data.Verified
+import com.faisal.vfdscanner.data.SyncState
+import com.faisal.vfdscanner.sync.SheetEntry
+import androidx.compose.ui.platform.LocalUriHandler
 import com.faisal.vfdscanner.scan.LabelParser
 import java.io.File
 
@@ -60,6 +63,10 @@ fun LogScreen(
     store: DeviceStore,
     devices: List<Device>,
     busy: String?,
+    /** null = not connected to a Sheet. */
+    syncStatus: String?,
+    onSyncNow: () -> Unit,
+    onSettings: () -> Unit,
     onBack: () -> Unit,
     onOpen: (Device) -> Unit,
     onExportFolder: () -> Unit,
@@ -90,6 +97,12 @@ fun LogScreen(
             }
         }
         busy?.let { Text(it, color = Color.Gray, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(syncStatus ?: "Not connected to the team Sheet", fontSize = 13.sp,
+                color = if (syncStatus == null) Amber else Color.Gray, modifier = Modifier.weight(1f))
+            if (syncStatus != null) TextButton(onClick = onSyncNow) { Text("Sync now") }
+            else TextButton(onClick = onSettings) { Text("Settings") }
+        }
         OutlinedTextField(
             value = q, onValueChange = { q = it }, singleLine = true, placeholder = { Text("Search serial, model or code") },
             modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -132,7 +145,16 @@ private fun LogRow(store: DeviceStore, d: Device, showModel: Boolean, onClick: (
             val sub = listOfNotNull(if (showModel) d.model else null, d.code.ifBlank { null }, formatDate(d.scannedAt))
             Text(sub.joinToString("  ·  "), color = Color.Gray, fontSize = 13.sp)
         }
-        if (d.verified != Verified.BARCODE_AND_TEXT) Text("checked\nby hand", fontSize = 10.sp, color = Amber, lineHeight = 11.sp)
+        Column(horizontalAlignment = Alignment.End) {
+            val (t, c) = when (d.sync) {
+                SyncState.SYNCED -> "In Sheet ✓" to Green
+                SyncState.PENDING -> "Waiting to upload" to Color.Gray
+                SyncState.CONFLICT -> "Already in Sheet!" to Red
+                SyncState.ERROR -> "Upload problem" to Red
+            }
+            Text(t, fontSize = 11.sp, color = c, fontWeight = FontWeight.SemiBold)
+            if (d.verified != Verified.BARCODE_AND_TEXT) Text("checked by hand", fontSize = 10.sp, color = Amber)
+        }
     }
 }
 
@@ -145,6 +167,7 @@ fun DetailScreen(
     onBack: () -> Unit,
     onChanged: (String) -> Unit,
 ) {
+    val uri = LocalUriHandler.current
     var serial by remember { mutableStateOf(device.serial) }
     var model by remember { mutableStateOf(device.model) }
     var code by remember { mutableStateOf(device.code) }
@@ -171,6 +194,36 @@ fun DetailScreen(
             else Text("No photo", color = Color.Gray)
         }
         Text("Saved ${formatDate(device.scannedAt)}  ·  ${device.verified.label}", color = Color.Gray, fontSize = 13.sp)
+        Text("Scanned by ${device.by.ifBlank { "—" }}  ·  ${device.city.ifBlank { "—" }}", color = Color.Gray, fontSize = 13.sp)
+        when (device.sync) {
+            SyncState.CONFLICT -> {
+                val other = SheetEntry.parse(device.syncMsg)
+                androidx.compose.material3.Surface(color = Color(0xFFFFEBEE), shape = RoundedCornerShape(12.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("This serial number is already in the team Sheet", fontWeight = FontWeight.Bold, color = Red)
+                        if (other != null) {
+                            Text("Tab ${other.tab}  ·  model ${other.model}  ·  code ${other.code.ifBlank { "—" }}", fontSize = 14.sp)
+                            Text("Scanned by ${other.by.ifBlank { "—" }} (${other.city.ifBlank { "—" }})" +
+                                    (other.date?.let { " on ${formatDate(it)}" } ?: ""), fontSize = 14.sp)
+                            other.photoUrl?.let { url -> TextButton(onClick = { runCatching { uri.openUri(url) } }) { Text("Open their photo") } }
+                        }
+                        Button(onClick = {
+                            store.update(device.copy(force = true, sync = SyncState.PENDING, syncMsg = null)); onChanged("Will replace the Sheet entry")
+                        }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Red)) {
+                            Text("Replace the Sheet entry with mine")
+                        }
+                        OutlinedButton(onClick = { store.delete(device); onChanged("Kept the Sheet entry, removed mine") },
+                            modifier = Modifier.fillMaxWidth()) { Text("Keep theirs, delete mine") }
+                        Text("Or correct the serial number below and save.", fontSize = 13.sp, color = Color.Gray)
+                    }
+                }
+            }
+            SyncState.ERROR -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Upload problem: ${device.syncMsg ?: ""}", color = Red, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { store.update(device.copy(sync = SyncState.PENDING, syncMsg = null)); onChanged("Retrying upload") }) { Text("Retry") }
+            }
+            else -> {}
+        }
         Text(serialForChecking(clean.ifEmpty { "—" }, highlight = true), fontFamily = FontFamily.Monospace,
             fontSize = 24.sp, fontWeight = FontWeight.Bold)
         OutlinedTextField(serial, { serial = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -201,6 +254,7 @@ fun DetailScreen(
                 val updated = device.copy(
                     serial = clean, model = LabelParser.cleanModel(model) ?: model.trim(), code = code.trim(),
                     verified = if (serialChanged) Verified.MANUAL_CONFIRMED else device.verified,
+                    sync = SyncState.PENDING, syncMsg = null,
                 )
                 if (store.update(updated)) onChanged("Saved changes") else problem = "Couldn't save changes."
             },
@@ -214,7 +268,8 @@ fun DetailScreen(
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete this entry?") },
-        text = { Text("${device.serial} (${device.model}) and its photo will be removed. This can't be undone.") },
+        text = { Text("${device.serial} (${device.model}) and its photo will be removed from this phone" +
+            (if (device.remoteSerial != null) " and from the team Sheet" else "") + ". This can't be undone.") },
         confirmButton = { TextButton(onClick = { store.delete(device); confirmDelete = false; onChanged("Deleted ${device.serial}") }) { Text("Delete", color = Red) } },
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )

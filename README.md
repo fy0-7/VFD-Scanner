@@ -30,11 +30,23 @@ already logged shows both entries side by side: keep the saved one, replace it, 
 
 Everything runs on the phone and works offline (barcode and text models are bundled).
 
+## Team Google Sheet
+
+Each phone sets its **name** and **city** (Riyadh, Jeddah or Dammam) once in ⚙ Settings. With a connection
+code from the team Sheet, every scan also uploads to Google Sheets: one tab per model, Dash table style,
+columns Model, Serial number, Update code, Date scanned, Scanned by, City and Photo (photo stored in Drive).
+The Sheet refuses a serial number that any phone already logged and shows both entries so the user can
+keep, replace or correct. Scans made offline upload automatically when the phone is back online.
+
+Setup: [google-sheet/SETUP.md](google-sheet/SETUP.md).
+
 ## Building
 
 **Android Studio:** File › Open this folder, let Gradle sync, then Run on your phone.
 
-**GitHub:** push this folder to a repository. The *Build APK* workflow runs the label-reader tests
-and builds `app-debug.apk`; download it from the run's **Artifacts**.
+**GitHub:** every push runs the label-reader tests and builds a signed APK (download it from the run's
+**Artifacts**). Builds are signed with the permanent key in the repository secrets `KEYSTORE_BASE64` and
+`KEYSTORE_PASSWORD`, so each new APK installs over the old one and keeps the phone's log. Keep a backup of
+that key: without it, phones can't receive updates.
 
 Requires Android 8.0+.

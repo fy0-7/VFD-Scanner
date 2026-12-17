@@ -13,6 +13,8 @@ data class XRow(
     val checkedBy: String,
     val dateMs: Long,
     val photoPath: String?,
+    val by: String = "",
+    val city: String = "",
 )
 
 /**
@@ -22,8 +24,8 @@ data class XRow(
  */
 object XlsxWriter {
 
-    private val HEADERS = listOf("Model", "Serial number", "Update code", "Checked by", "Date scanned", "Photo")
-    private val WIDTHS = listOf(26, 24, 16, 26, 18, 14)
+    private val HEADERS = listOf("Model", "Serial number", "Update code", "Date scanned", "Scanned by", "City", "Checked by", "Photo")
+    private val WIDTHS = listOf(26, 24, 16, 18, 18, 12, 26, 14)
 
     fun sheetName(raw: String, used: MutableSet<String>): String {
         var base = raw.replace(Regex("""[\[\]:*?/\\]"""), "-").trim('\'', ' ').ifEmpty { "Sheet" }.take(31)
@@ -71,16 +73,18 @@ object XlsxWriter {
             sb.append(strCell("A$n", r.model))
             sb.append(strCell("B$n", r.serial, 4))
             sb.append(strCell("C$n", r.code, 4))
-            sb.append(strCell("D$n", r.checkedBy))
-            sb.append("""<c r="E$n" s="2"><v>${excelDate(r.dateMs, tz)}</v></c>""")
+            sb.append("""<c r="D$n" s="2"><v>${excelDate(r.dateMs, tz)}</v></c>""")
+            sb.append(strCell("E$n", r.by))
+            sb.append(strCell("F$n", r.city))
+            sb.append(strCell("G$n", r.checkedBy))
             if (r.photoPath != null) {
-                sb.append(strCell("F$n", "Open photo", 3))
-                links += "F$n" to r.photoPath
+                sb.append(strCell("H$n", "Open photo", 3))
+                links += "H$n" to r.photoPath
             }
             sb.append("</row>")
         }
         sb.append("</sheetData>")
-        sb.append("""<autoFilter ref="A1:F${rows.size + 1}"/>""")
+        sb.append("""<autoFilter ref="A1:H${rows.size + 1}"/>""")
         if (links.isNotEmpty()) {
             sb.append("<hyperlinks>")
             links.forEachIndexed { i, (ref, _) -> sb.append("""<hyperlink ref="$ref" r:id="rId${i + 1}"/>""") }
@@ -125,7 +129,7 @@ object XlsxWriter {
                 append("</sheets><definedNames>")
                 named.forEachIndexed { i, (name, rows) ->
                     val q = "'" + name.replace("'", "''") + "'"
-                    append("""<definedName name="_xlnm._FilterDatabase" localSheetId="$i" hidden="1">${esc(q)}!${'$'}A${'$'}1:${'$'}F${'$'}${rows.size + 1}</definedName>""")
+                    append("""<definedName name="_xlnm._FilterDatabase" localSheetId="$i" hidden="1">${esc(q)}!${'$'}A${'$'}1:${'$'}H${'$'}${rows.size + 1}</definedName>""")
                 }
                 append("</definedNames></workbook>")
             })
