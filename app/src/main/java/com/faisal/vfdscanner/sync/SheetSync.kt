@@ -153,6 +153,7 @@ object SheetSync {
         val body = JSONObject()
             .put("action", "upsert").put("serial", d.serial).put("model", d.model).put("code", d.code)
             .put("date", d.scannedAt).put("by", d.by).put("city", d.city).put("force", d.force)
+            .put("sheet", d.sheetName)
         d.remoteSerial?.let { body.put("oldSerial", it) }
         val sendingPhoto = !d.photoUploaded && photoFile != null
         if (sendingPhoto) photoBase64(photoFile!!)?.let { body.put("photo", it) }

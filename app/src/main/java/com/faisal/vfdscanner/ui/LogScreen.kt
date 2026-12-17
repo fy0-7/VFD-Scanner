@@ -56,6 +56,8 @@ import com.faisal.vfdscanner.data.SyncState
 import com.faisal.vfdscanner.sync.SheetEntry
 import androidx.compose.ui.platform.LocalUriHandler
 import com.faisal.vfdscanner.scan.LabelParser
+import com.faisal.vfdscanner.scan.Families
+import com.faisal.vfdscanner.data.UpdateCode
 import java.io.File
 
 @Composable
@@ -72,13 +74,13 @@ fun LogScreen(
     onExportFolder: () -> Unit,
     onShareZip: () -> Unit,
 ) {
-    val models = remember(devices) { devices.map { it.model }.distinctBy { it.uppercase() }.sortedBy { it.uppercase() } }
+    val models = remember(devices) { devices.map { it.sheetName }.distinctBy { it.uppercase() }.sortedBy { it.uppercase() } }
     var tab by remember { mutableIntStateOf(0) }
     if (tab > models.size) tab = 0
     var q by remember { mutableStateOf("") }
 
     val shown = remember(devices, tab, q, models) {
-        val byTab = if (tab == 0) devices else devices.filter { it.model.equals(models[tab - 1], true) }
+        val byTab = if (tab == 0) devices else devices.filter { it.sheetName.equals(models[tab - 1], true) }
         val nq = q.trim().uppercase().replace(" ", "")
         if (nq.isEmpty()) byTab else byTab.filter { (it.serial + it.model + it.code).uppercase().contains(nq) }
     }
@@ -111,7 +113,7 @@ fun LogScreen(
             ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp, containerColor = Color.White, contentColor = Red) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("All (${devices.size})") })
                 models.forEachIndexed { i, m ->
-                    val n = devices.count { it.model.equals(m, true) }
+                    val n = devices.count { it.sheetName.equals(m, true) }
                     Tab(selected = tab == i + 1, onClick = { tab = i + 1 }, text = { Text("$m ($n)") })
                 }
             }
@@ -122,7 +124,7 @@ fun LogScreen(
         }
         LazyColumn(Modifier.weight(1f)) {
             items(shown, key = { it.id }) { d ->
-                LogRow(store, d, showModel = tab == 0) { onOpen(d) }
+                LogRow(store, d) { onOpen(d) }
                 HorizontalDivider(color = Color(0xFFEEEEEE))
             }
         }
@@ -130,7 +132,7 @@ fun LogScreen(
 }
 
 @Composable
-private fun LogRow(store: DeviceStore, d: Device, showModel: Boolean, onClick: () -> Unit) {
+private fun LogRow(store: DeviceStore, d: Device, onClick: () -> Unit) {
     val img = rememberPhoto(store.photoFile(d), 200)
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -142,7 +144,7 @@ private fun LogRow(store: DeviceStore, d: Device, showModel: Boolean, onClick: (
         Spacer(Modifier.size(12.dp))
         Column(Modifier.weight(1f)) {
             Text(d.serial, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            val sub = listOfNotNull(if (showModel) d.model else null, d.code.ifBlank { null }, formatDate(d.scannedAt))
+            val sub = listOfNotNull(d.model, d.code.ifBlank { null }, formatDate(d.scannedAt))
             Text(sub.joinToString("  ·  "), color = Color.Gray, fontSize = 13.sp)
         }
         Column(horizontalAlignment = Alignment.End) {
@@ -170,7 +172,8 @@ fun DetailScreen(
     val uri = LocalUriHandler.current
     var serial by remember { mutableStateOf(device.serial) }
     var model by remember { mutableStateOf(device.model) }
-    var code by remember { mutableStateOf(device.code) }
+    var sheet by remember { mutableStateOf(device.sheetName) }
+    var code by remember { mutableStateOf(UpdateCode.parse(device.code)) }
     var zoom by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -230,29 +233,33 @@ fun DetailScreen(
             label = { Text("Serial number") },
             textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 18.sp),
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
-        OutlinedTextField(model, { model = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Model (sheet)") },
+        OutlinedTextField(model, { model = it; Families.sheetFor(it)?.let { f -> sheet = f } }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), label = { Text("Model (with size)") },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
-        val similar = remember(model, existingModels) {
-            LabelParser.similarModels(model.trim(), existingModels.filterNot { it.equals(device.model, true) }).take(3)
+        OutlinedTextField(sheet, { sheet = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Sheet (device family)") })
+        val similar = remember(sheet, existingModels) {
+            if (Families.sheetFor(model) != null) emptyList()
+            else LabelParser.similarModels(sheet.trim(), existingModels.filterNot { it.equals(device.sheetName, true) }).take(3)
         }
         if (similar.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            similar.forEach { m -> OutlinedButton(onClick = { model = m }) { Text(m, fontSize = 12.sp) } }
+            similar.forEach { m -> OutlinedButton(onClick = { sheet = m }) { Text(m, fontSize = 12.sp) } }
         }
-        OutlinedTextField(code, { code = it }, singleLine = true, modifier = Modifier.fillMaxWidth(), label = { Text("Update code") })
+        UpdateCodeFields(code, { code = it })
         if (serialChanged) Text("You are changing the serial number. It will be marked as typed by hand.", color = Amber, fontSize = 14.sp)
         problem?.let { Text(it, color = Red) }
 
         Button(
             onClick = {
-                if (clean.isEmpty() || model.isBlank()) { problem = "Serial number and model are required."; return@Button }
+                if (clean.isEmpty() || model.isBlank() || sheet.isBlank()) { problem = "Serial number, model and sheet are required."; return@Button }
+                if (!code.isValid) { problem = "Fill all three update code boxes, or leave them all empty."; return@Button }
                 val clash = store.findBySerial(clean)
                 if (clash != null && clash.id != device.id) {
                     problem = "Serial number $clean is already in the log (sheet ${clash.model})."
                     return@Button
                 }
                 val updated = device.copy(
-                    serial = clean, model = LabelParser.cleanModel(model) ?: model.trim(), code = code.trim(),
+                    serial = clean, model = LabelParser.cleanModel(model) ?: model.trim(), code = code.joined(), sheet = sheet.trim(),
                     verified = if (serialChanged) Verified.MANUAL_CONFIRMED else device.verified,
                     sync = SyncState.PENDING, syncMsg = null,
                 )

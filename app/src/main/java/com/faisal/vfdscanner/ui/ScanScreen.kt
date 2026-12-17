@@ -53,7 +53,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.faisal.vfdscanner.data.UpdateCode
+import com.faisal.vfdscanner.scan.Families
 import com.faisal.vfdscanner.scan.LabelAnalyzer
+import android.media.AudioManager
+import android.media.ToneGenerator
 import com.faisal.vfdscanner.scan.LabelRead
 import com.faisal.vfdscanner.scan.SerialCheck
 import com.faisal.vfdscanner.scan.StabilityTracker
@@ -93,6 +97,8 @@ fun ScanScreen(
     var editCode by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val tracker = remember { StabilityTracker(FRAMES_TO_LOCK) }
+    val beeper = remember { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 100) }.getOrNull() }
+    DisposableEffect(Unit) { onDispose { beeper?.release() } }
 
     val controller = remember {
         LifecycleCameraController(context).apply {
@@ -138,6 +144,8 @@ fun ScanScreen(
                             else (trigger ?: LabelRead(null, null, null, emptyList(), SerialCheck.NONE)) to null
                         capturing = false
                         tracker.reset(); stable = 0
+                        if (read.check == SerialCheck.MATCHED && confirms != false)
+                            runCatching { beeper?.startTone(ToneGenerator.TONE_PROP_BEEP2, 250) }
                         onCapturedNow(Capture(read, file, confirms))
                     }
                 }
@@ -193,8 +201,8 @@ fun ScanScreen(
                 modifier = Modifier.weight(1f),
             ) {
                 Text(
-                    if (batchCode.isBlank()) "Update code: tap to set" else "Update code: $batchCode",
-                    color = Color.White, fontSize = 15.sp, maxLines = 1,
+                    if (batchCode.isBlank()) "Batch update code: tap to set" else "Batch: $batchCode",
+                    color = if (batchCode.isBlank()) Color(0xFFFFD54F) else Color.White, fontSize = 15.sp, maxLines = 1,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
@@ -237,14 +245,19 @@ fun ScanScreen(
     }
 
     if (editCode) {
-        var v by remember { mutableStateOf(batchCode) }
+        var v by remember { mutableStateOf(UpdateCode.parse(batchCode)) }
         AlertDialog(
             onDismissRequest = { editCode = false },
-            title = { Text("Update code for this batch") },
+            title = { Text("New batch") },
             text = {
-                OutlinedTextField(v, { v = it }, singleLine = true, label = { Text("Update code") })
+                Column {
+                    Text("Every device you scan from now on gets this update code, until you start another batch.",
+                        fontSize = 14.sp, color = Color.Gray)
+                    Spacer(Modifier.height(10.dp))
+                    UpdateCodeFields(v, { v = it })
+                }
             },
-            confirmButton = { Button(onClick = { onBatchCode(v.trim()); editCode = false }) { Text("Set") } },
+            confirmButton = { Button(onClick = { onBatchCode(v.joined()); editCode = false }, enabled = v.isValid) { Text("Start batch") } },
             dismissButton = { TextButton(onClick = { editCode = false }) { Text("Cancel") } },
         )
     }
@@ -272,6 +285,12 @@ private fun StatusCard(read: LabelRead?, stable: Int, known: Map<String, String>
             Row {
                 Text("MODEL", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.width(56.dp))
                 Text(read?.model ?: "—", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            }
+            read?.model?.let { m ->
+                Row {
+                    Text("SHEET", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.width(56.dp))
+                    Text(Families.sheetFor(m) ?: "new: $m", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+                }
             }
             Row {
                 Text("S/N", color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp, modifier = Modifier.width(56.dp))

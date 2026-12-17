@@ -225,13 +225,15 @@ function trashPhoto_(url) {
 
 /**
  * Add or change one entry.
- * req: {serial, oldSerial?, model, code, date (ms), by, city, photo? (base64 JPEG), force?}
+ * req: {serial, oldSerial?, model, sheet?, code, date (ms), by, city, photo? (base64 JPEG), force?}
+ *  - sheet: the tab (device family) to put it on; defaults to the model
  *  - oldSerial: the serial this phone last uploaded for this entry (it is updating its own row)
  *  - force: replace an existing row with the same serial (the user chose "Replace")
  */
 function upsert_(req) {
   var serial = norm_(req.serial);
   var model = String(req.model || '').trim();
+  var sheetName = String(req.sheet || '').trim() || model;
   if (!serial || !model) return { ok: false, error: 'Serial number and model are required' };
 
   var own = req.oldSerial ? find_(req.oldSerial) : null;
@@ -242,7 +244,7 @@ function upsert_(req) {
   var clashInfo = clash && !same_(clash, own) ? info_(clash) : null;
 
   var photoUrl = null;
-  if (req.photo) photoUrl = savePhoto_(model, serial, req.photo);
+  if (req.photo) photoUrl = savePhoto_(sheetName, serial, req.photo);
   else photoUrl = (ownInfo && ownInfo.photoUrl) || (clashInfo && clashInfo.photoUrl) || null;
   [ownInfo, clashInfo].forEach(function (x) { if (x && x.photoUrl && x.photoUrl !== photoUrl) trashPhoto_(x.photoUrl); });
 
@@ -254,7 +256,7 @@ function upsert_(req) {
 
   // Rows that held this entry before. If exactly one and it is already on the right tab: update in place.
   var old = [own, clash && !same_(clash, own) ? clash : null].filter(Boolean);
-  var target = tab_(model);
+  var target = tab_(sheetName);
   if (old.length === 1 && old[0].sheet.getSheetId() === target.getSheetId()) {
     writeRow_(target, old[0].row, data);
     return { ok: true, status: clashInfo ? 'replaced' : (own ? 'updated' : 'added') };

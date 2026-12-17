@@ -28,13 +28,13 @@ object Exporter {
 
     private fun stamp() = SimpleDateFormat("yyyy-MM-dd HHmm", Locale.US).format(Date())
 
-    private fun photoPath(d: Device) = "photos/${safeName(d.model)}/${safeName(d.serial)}.jpg"
+    private fun photoPath(d: Device) = "photos/${safeName(d.sheetName)}/${safeName(d.serial)}.jpg"
 
     private fun workbook(devices: List<Device>, store: DeviceStore): ByteArray {
-        val sheets = devices.groupBy { it.model.uppercase() }
+        val sheets = devices.groupBy { it.sheetName.uppercase() }
             .toSortedMap()
             .map { (_, list) ->
-                list.first().model to list.sortedBy { it.scannedAt }.map { d ->
+                list.first().sheetName to list.sortedBy { it.scannedAt }.map { d ->
                     XRow(d.model, d.serial, d.code, d.verified.label, d.scannedAt,
                         if (store.photoFile(d) != null) photoPath(d) else null, by = d.by, city = d.city)
                 }

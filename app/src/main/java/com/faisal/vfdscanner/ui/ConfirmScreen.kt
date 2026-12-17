@@ -52,6 +52,8 @@ import com.faisal.vfdscanner.data.Device
 import com.faisal.vfdscanner.data.DeviceStore
 import com.faisal.vfdscanner.data.RemoteEntry
 import com.faisal.vfdscanner.data.Settings
+import com.faisal.vfdscanner.data.UpdateCode
+import com.faisal.vfdscanner.scan.Families
 import com.faisal.vfdscanner.data.Verified
 import com.faisal.vfdscanner.scan.LabelParser
 import com.faisal.vfdscanner.scan.SerialCheck
@@ -78,7 +80,10 @@ fun ConfirmScreen(
     val autoSerial = read.serial
     var serial by remember { mutableStateOf(autoSerial ?: read.textSerial ?: "") }
     var model by remember { mutableStateOf(read.model ?: "") }
-    var code by remember { mutableStateOf(batchCode) }
+    var sheet by remember { mutableStateOf(read.model?.let { Families.sheetOrModel(it) } ?: "") }
+    /** The sheet follows the model until the user types their own. */
+    var sheetAuto by remember { mutableStateOf(true) }
+    var code by remember { mutableStateOf(UpdateCode.parse(batchCode)) }
     var checked by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf(false) }
     var duplicate by remember { mutableStateOf<Device?>(null) }
@@ -95,12 +100,12 @@ fun ConfirmScreen(
         else -> Verified.MANUAL_CONFIRMED
     }
     val needsTick = !fullyVerified
-    val canSave = clean.isNotEmpty() && model.isNotBlank() && (!needsTick || checked)
+    val canSave = clean.isNotEmpty() && model.isNotBlank() && sheet.isNotBlank() && code.isValid && (!needsTick || checked)
 
     fun newDevice(id: Long = 0) = Device(
-        id = id, serial = clean, model = LabelParser.cleanModel(model) ?: model.trim(), code = code.trim(),
+        id = id, serial = clean, model = LabelParser.cleanModel(model) ?: model.trim(), code = code.joined(),
         scannedAt = System.currentTimeMillis(), photo = null, verified = verified,
-        by = settings.name, city = settings.city,
+        by = settings.name, city = settings.city, sheet = sheet.trim(),
     )
 
     /** Moves the pending photo into the app's photo folder and returns its file name. */
@@ -117,7 +122,7 @@ fun ConfirmScreen(
         val inSheet = store.findRemote(clean)
         if (inSheet != null) { remoteDuplicate = inSheet; return }
         val d = newDevice().copy(photo = keepPhoto())
-        if (store.insert(d)) onSaved(clean, "Saved $clean to sheet ${d.model}")
+        if (store.insert(d)) onSaved(clean, "Saved $clean to sheet ${d.sheetName}")
         else problem = "Couldn't save: this serial number is already in the log."
     }
 
@@ -174,30 +179,39 @@ fun ConfirmScreen(
                 Text("This doesn't look like a full serial number. Check it.", color = Amber, fontSize = 14.sp)
         }
 
-        // Model
-        Column {
+        // Model (full, with size) and the sheet (device family) it goes on
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(
-                value = model, onValueChange = { model = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Model (sheet)") },
+                value = model,
+                onValueChange = { model = it; if (sheetAuto) sheet = Families.sheetOrModel(it) },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Model (with size)") },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
             )
-            val similar = remember(model, existingModels) {
-                if (model.isBlank()) emptyList() else LabelParser.similarModels(model.trim(), existingModels).take(3)
+            OutlinedTextField(
+                value = sheet, onValueChange = { sheet = it; sheetAuto = false }, singleLine = true,
+                modifier = Modifier.fillMaxWidth(), label = { Text("Sheet (device family)") },
+            )
+            val family = Families.sheetFor(model)
+            val similar = remember(sheet, existingModels, family) {
+                if (sheet.isBlank() || family != null) emptyList()
+                else LabelParser.similarModels(sheet.trim(), existingModels).take(3)
             }
-            if (similar.isNotEmpty()) {
-                Text("Close to an existing sheet, did you mean:", fontSize = 13.sp, color = Amber, modifier = Modifier.padding(top = 6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    similar.forEach { m -> AssistChip(onClick = { model = m }, label = { Text(m) }) }
+            when {
+                family != null && sheet == family ->
+                    Text("Known device family", fontSize = 13.sp, color = Green)
+                similar.isNotEmpty() -> {
+                    Text("Close to an existing sheet, did you mean:", fontSize = 13.sp, color = Amber)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        similar.forEach { m -> AssistChip(onClick = { sheet = m; sheetAuto = false }, label = { Text(m) }) }
+                    }
                 }
-            } else if (model.isNotBlank() && existingModels.none { it.equals(model.trim(), true) }) {
-                Text("New model: a new sheet will be created.", fontSize = 13.sp, color = Color.Gray, modifier = Modifier.padding(top = 4.dp))
+                sheet.isNotBlank() && existingModels.none { it.equals(sheet.trim(), true) } ->
+                    Text("New sheet: \"${sheet.trim()}\" will be created.", fontSize = 13.sp, color = Color.Gray)
             }
         }
 
-        OutlinedTextField(
-            value = code, onValueChange = { code = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            label = { Text("Update code") },
-        )
+        UpdateCodeFields(code, { code = it })
 
         if (needsTick) {
             Surface(color = Color(0xFFFFF4E0), shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Amber)) {
@@ -236,7 +250,7 @@ fun ConfirmScreen(
                 if (store.update(replaced)) {
                     if (oldPhoto != null && oldPhoto != replaced.photo) File(store.photoDir, oldPhoto).delete()
                     duplicate = null
-                    onSaved(clean, "Replaced $clean (sheet ${replaced.model})")
+                    onSaved(clean, "Replaced $clean (sheet ${replaced.sheetName})")
                 } else problem = "Couldn't replace the entry."
             },
             onEditNew = { duplicate = null },
@@ -254,7 +268,7 @@ fun ConfirmScreen(
             onReplace = {
                 val d = newDevice().copy(photo = keepPhoto(), force = true)
                 remoteDuplicate = null
-                if (store.insert(d)) onSaved(clean, "Will replace $clean in the Sheet (sheet ${d.model})")
+                if (store.insert(d)) onSaved(clean, "Will replace $clean in the Sheet (sheet ${d.sheetName})")
                 else problem = "Couldn't save."
             },
             onEditNew = { remoteDuplicate = null },

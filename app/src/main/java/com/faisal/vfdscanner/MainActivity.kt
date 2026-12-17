@@ -128,11 +128,13 @@ private fun App() {
         }
     }
 
-    val models = remember(devices) { devices.map { it.model }.distinctBy { it.uppercase() } }
+    val models = remember(devices) {
+        (com.faisal.vfdscanner.scan.Families.ALL.map { it.sheet } + devices.map { it.sheetName }).distinctBy { it.uppercase() }
+    }
     val known = remember(devices, remote) {
         buildMap {
             remote.forEach { put(it.serial.uppercase(), "team Sheet, ${it.model}, by ${it.by.ifBlank { "?" }} (${it.city.ifBlank { "?" }})") }
-            devices.forEach { put(it.serial.uppercase(), "this phone, sheet ${it.model}") }
+            devices.forEach { put(it.serial.uppercase(), "this phone, sheet ${it.sheetName}") }
         }
     }
     val syncStatus: String? = remember(devices, version, settingsVersion) {

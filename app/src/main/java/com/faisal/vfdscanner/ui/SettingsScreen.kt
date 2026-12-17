@@ -52,6 +52,7 @@ fun SettingsScreen(settings: Settings, firstRun: Boolean, onDone: () -> Unit) {
     var testing by remember { mutableStateOf(false) }
 
     val parsed = Settings.parseConnection(code)
+    val codeProblem = Settings.connectionProblem(code)
     val canSave = name.isNotBlank() && city in CITIES && (code.isBlank() || parsed != null)
 
     Column(
@@ -87,10 +88,8 @@ fun SettingsScreen(settings: Settings, firstRun: Boolean, onDone: () -> Unit) {
                     "Leave empty to keep the log only on this phone.", color = Color.Gray, fontSize = 14.sp)
             OutlinedTextField(code, { code = it; test = null }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("Connection code") }, maxLines = 4,
-                isError = code.isNotBlank() && parsed == null)
-            if (code.isNotBlank() && parsed == null)
-                Text("That doesn't look like a connection code. It should start with https://script.google.com/ and contain …/exec#…",
-                    color = Red, fontSize = 13.sp)
+                isError = codeProblem != null)
+            codeProblem?.let { Text(it, color = Red, fontSize = 13.sp) }
             if (parsed != null) OutlinedButton(
                 enabled = !testing,
                 onClick = {

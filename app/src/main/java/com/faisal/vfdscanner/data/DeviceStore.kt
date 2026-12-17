@@ -45,7 +45,11 @@ data class Device(
     val syncMsg: String? = null,
     /** Next upload replaces an existing Sheet row with the same serial. */
     val force: Boolean = false,
-)
+    /** Sheet (device family) this entry goes on; the model keeps the full size. */
+    val sheet: String = "",
+) {
+    val sheetName: String get() = sheet.ifBlank { model }
+}
 
 /** A serial number that is in the team's Sheet (from any phone). */
 data class RemoteEntry(val serial: String, val model: String, val by: String, val city: String)
@@ -56,7 +60,7 @@ data class RemoteEntry(val serial: String, val model: String, val by: String, va
  * The team-wide check happens in the Google Sheet script.
  */
 class DeviceStore private constructor(private val context: Context) :
-    SQLiteOpenHelper(context, "devices.db", null, 2) {
+    SQLiteOpenHelper(context, "devices.db", null, 3) {
 
     companion object {
         @Volatile private var instance: DeviceStore? = null
@@ -84,7 +88,7 @@ class DeviceStore private constructor(private val context: Context) :
             )"""
         )
         db.execSQL("CREATE INDEX idx_model ON devices(model COLLATE NOCASE)")
-        onUpgrade(db, 1, 2)
+        onUpgrade(db, 1, 3)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -99,15 +103,26 @@ class DeviceStore private constructor(private val context: Context) :
             db.execSQL("CREATE TABLE tombstones(serial TEXT PRIMARY KEY COLLATE NOCASE)")
             db.execSQL("CREATE TABLE remote(serial TEXT PRIMARY KEY COLLATE NOCASE, model TEXT, who TEXT, city TEXT)")
         }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE devices ADD COLUMN sheet TEXT NOT NULL DEFAULT ''")
+            // Group existing entries into family sheets and re-upload them so the team Sheet moves them too.
+            db.rawQuery("SELECT id, model FROM devices", null).use { c ->
+                while (c.moveToNext()) {
+                    db.execSQL("UPDATE devices SET sheet = ?, sync = 'PENDING' WHERE id = ?",
+                        arrayOf<Any>(com.faisal.vfdscanner.scan.Families.sheetOrModel(c.getString(1)), c.getLong(0)))
+                }
+            }
+        }
     }
 
-    private val cols = "id, serial, model, code, scanned_at, photo, verified, scanned_by, city, sync, remote_serial, photo_up, sync_msg, force"
+    private val cols = "id, serial, model, code, scanned_at, photo, verified, scanned_by, city, sync, remote_serial, photo_up, sync_msg, force, sheet"
 
     private fun Cursor.toDevice() = Device(
         id = getLong(0), serial = getString(1), model = getString(2), code = getString(3),
         scannedAt = getLong(4), photo = getString(5), verified = Verified.of(getString(6)),
         by = getString(7), city = getString(8), sync = SyncState.of(getString(9)),
         remoteSerial = getString(10), photoUploaded = getInt(11) == 1, syncMsg = getString(12), force = getInt(13) == 1,
+        sheet = getString(14),
     )
 
     private fun query(where: String = "", args: Array<String>? = null, order: String = "scanned_at DESC") =
@@ -125,6 +140,7 @@ class DeviceStore private constructor(private val context: Context) :
         put("scanned_by", d.by); put("city", d.city); put("sync", d.sync.name)
         put("remote_serial", d.remoteSerial); put("photo_up", if (d.photoUploaded) 1 else 0)
         put("sync_msg", d.syncMsg); put("force", if (d.force) 1 else 0)
+        put("sheet", d.sheetName)
     }
 
     /** Inserts; returns false if the serial number already exists (UNIQUE constraint). */

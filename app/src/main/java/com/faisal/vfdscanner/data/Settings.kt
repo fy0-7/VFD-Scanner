@@ -40,14 +40,28 @@ class Settings(context: Context) {
     val connection: Connection? get() = parseConnection(connectionCode)
 
     companion object {
-        fun parseConnection(code: String): Connection? {
-            val c = code.trim()
+        fun parseConnection(code: String): Connection? = if (connectionProblem(code) == null) split(code) else null
+
+        private fun split(code: String): Connection? {
+            val c = code.replace(Regex("""\s+"""), "")
             val i = c.lastIndexOf('#')
             if (i <= 0) return null
-            val url = c.substring(0, i)
-            val token = c.substring(i + 1)
-            if (!url.startsWith("https://script.google.com/") || !url.endsWith("/exec") || token.length < 16) return null
-            return Connection(url, token)
+            var url = c.substring(0, i)
+            if (url.contains("/exec?")) url = url.substringBefore("/exec?") + "/exec"
+            return Connection(url, c.substring(i + 1))
+        }
+
+        /** Why a connection code isn't usable, in plain words, or null if it's fine. */
+        fun connectionProblem(code: String): String? {
+            val c = code.replace(Regex("""\s+"""), "")
+            if (c.isEmpty()) return null
+            if (!c.startsWith("https://script.google.com/")) return "It must start with https://script.google.com/"
+            if (!c.contains('#')) return "The # and the code after it are missing. Copy the whole code from the Sheet menu VFD Scanner › Show connection code."
+            val conn = split(c) ?: return "The # and the code after it are missing."
+            if (conn.url.endsWith("/dev")) return "This is the test link (/dev). Use the Web app URL ending in /exec from Deploy › Manage deployments."
+            if (!conn.url.endsWith("/exec")) return "The link before the # must end with /exec."
+            if (conn.token.length < 16) return "The part after the # is too short. Copy it again from the Sheet menu."
+            return null
         }
     }
 }
